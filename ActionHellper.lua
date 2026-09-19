@@ -14,9 +14,9 @@
 if not host:isHost() then return end
 
 ---@alias ActionUpdates table<Action, {
---- title:       function?,
---- toggleColor: boolean?,
---- hoverColor:  boolean?,
+--- title?:       function,
+--- hoverColor?:  boolean,
+--- toggleColor?: boolean,
 --- }>
 
 -- The structure of a page table.  
@@ -24,24 +24,24 @@ if not host:isHost() then return end
 -- After calling `createPages`, each table will also contain `page`, named after `name`.  
 -- After calling `createPageMap`, each table will also contain `forwardActs`. (if it has a parent PageTable)
 ---@alias PageTable {
---- name: string,
---- page: Page,
---- item: Minecraft.itemID | table<integer, Minecraft.itemID>?,
---- forwardActs: table<integer, Action>?,
---- backAct: Action?,
---- [integer]: PageTable?,
+--- name:  string,
+--- page:  Page,
+--- item?: Minecraft.itemID | Minecraft.itemID[],
+--- forwardActs?: Action[],
+--- backAct?:     Action,
+--- [integer]:    PageTable,
 --- }
 
 -- Colors that are shared between actions.  
--- `primary` is used to control the header of an action's title.  
--- `secondary` is used to control the body of an action's title.  
--- `active` is used to control the toggle color of an action.  
--- `hover` is used to control the hover color of an action.
+-- `header` is used to control the header of an action's title.  
+-- `body` is used to control the body of an action's title.  
+-- `hover` is used to control the hover color of an action.  
+-- `toggle` is used to control the toggle color of an action.
 ---@alias ActionColors {
---- primary:   string,
---- secondary: string,
---- active:    Vector3,
---- hover:     Vector3,
+--- header: string,
+--- body:   string,
+--- hover:  Vector3,
+--- toggle: Vector3,
 --- }
 
 -- An API for handling and hellping create actions and pages.
@@ -58,134 +58,217 @@ local actionHellper = {
 	colors  = {}
 }
 
--- Action API's metatable index
-local actionIndex = figuraMetatables.Action.__index
+-- Useful functions
 
--- Functions that are created/overwritten for the action API to do custom things.
---- @class Action
-local newMethods = {}
-
--- Helps create tables for `actionHellper.actUpdates`.
----@param act Action #
--- The action that acts as a key for any functions/flags associated with it.
-local function actSetup(act)
-	actionHellper.updates[act] = actionHellper.updates[act] or {}
+-- Creates a table in the updates table for the given action.
+---@param act Action
+local function createActUpdate(act)
+	
+	-- Create table
+	actionHellper.updates[act] = {}
+	
+	-- Return table
 	return actionHellper.updates[act]
-end
-
--- The original method for setting action titles.
-local titleMethod = actionIndex(nil, "setTitle")
-
--- Similar to the title function, this instead takes a function rather then a string, and saves it for later use.  
--- It will still preform the normal `setTitle` function.
----@param func function #
--- The function that will be saved to the action, and preformed.
----@param sync? SyncObject #
--- If provided with a sync object from my `LetThatSyncFig` library, add the title function to the sync's function list.
---
----@see Action.setTitle
----@return self
-function newMethods:setCustomTitle(func, sync)
-	
-	-- Table containing functions/tags keyed to an action.
-	local act = actSetup(self)
-	
-	-- The function used to update an action's title.
-	act.title = function() titleMethod(self, func()) end
-	
-	-- Apply function to sync if it exists.
-	if sync then sync:addFuncs(act.title) end
-	
-	-- Call original method with function provided.
-	return titleMethod(self, func())
 	
 end
 
--- Copy to alias
-newMethods.customTitle = newMethods.setCustomTitle
-
--- The original method for setting action hover colors.
-local hoverMethod = actionIndex(nil, "setHoverColor")
-
--- Similar to the title function, this instead takes a function rather then a string, and saves it for later use.  
--- It will still preform the normal `setTitle` function.
----@param color? Vector3 #
--- The function that will be saved to the action, and preformed.
---
----@see Action.setHoverColor
----@return self
-function newMethods:setCustomHoverColor(color)
+-- Checks item ids and selects the first id that exists, and returns it.
+---@param ... Minecraft.itemID
+local function itemCheck(...)
 	
-	-- Create table (if not already existing)
-	local act = actSetup(self)
+	-- Gather varargs
+	local items = {...}
 	
-	-- Flag act as updatable
-	act.hoverColor = true
-	
-	-- Return action
-	return hoverMethod(self, color)
-	
-end
-
--- Copy to alias
-newMethods.customHoverColor = newMethods.setCustomHoverColor
-
--- Custom hover color function that can be updated later
-local toggleMethod = actionIndex(nil, "setToggleColor")
-function newMethods:setCustomToggleColor(color)
-	
-	-- Create table (if not already existing)
-	local act = actSetup(self)
-	
-	-- Flag act as updatable
-	act.toggleColor = true
-	
-	-- Return action
-	return toggleMethod(self, color)
-	
-end
-
--- Copy to alias
-newMethods.customToggleColor = newMethods.setCustomToggleColor
-
--- Functions that are wrapped in an item check
--- If the library script doesn't exist, skip this part
-local itemStatus, itemCheck = pcall(require, "lib.ItemCheck")
-if itemStatus then
-	
-	-- The item keys that will be modified.
-	local itemCheckKeys = {
-		"setItem",
-		"setToggleItem",
-		"setHoverItem"
-	}
-	
-	-- Create item check functions to override methods.
-	for i = 1, #itemCheckKeys do
-		
-		-- Current key
-		local key = itemCheckKeys[i]
-		
-		-- Get old method
-		local itemMethod = actionIndex(nil, key)
-		
-		-- Create wrapper around function
-		newMethods[key] = function(self, ...)
-			local item = itemCheck(...)
-			return itemMethod(self, item)
-		end
-		
-		-- Copy to alias
-		newMethods[key:gsub("^set(%u)", string.lower)] = newMethods[key]
-		
+	-- Loop through varargs to
+	for i = 1, #items do
+		local exists, itemStack = pcall(world.newItem, items[i])
+		if exists then return itemStack end
 	end
 	
 end
+
+-- A multiplicative modifier to the direction of an action's scroll function.
+local scrollMod = 1
+
+-- Checks if the mouse forward key is being pressed.
+events.MOUSE_PRESS:register(function(id, state)
+	if action_wheel:isEnabled() then
+		scrollMod = id == 4 and state ~= 0 and 10 or 1
+	end
+end, "actionScrollModifier")
+
+-- Functions that are created/overwritten for the action API to do custom things.
+---@class Action
+local newMethods = {}
+
+-- Action API's metatable index
+local actionIndex = figuraMetatables.Action.__index
 
 -- Apply new functions to API
 function figuraMetatables.Action.__index(self, key)
 	return newMethods[key] or actionIndex(self, key)
 end
+
+-- The original method for setting an action's title.
+local titleMethod = actionIndex(nil, "setTitle")
+
+-- A modified title method; allows a function to be saved for use elsewhere.
+---@param title? string | fun(): string
+---@return self
+function newMethods:setTitle(title)
+	
+	-- If function found, save function to allow it to be updated elsewhere
+	if type(title) == "function" then
+		
+		-- Get action updates table
+		local act = actionHellper.updates[self] or createActUpdate(self)
+		
+		-- The function used to update an action's title
+		act.title = function()
+			titleMethod(self, title())
+		end
+		
+		-- Apply and return
+		return titleMethod(self, title())
+		
+	end
+	
+	-- Apply and return
+	return titleMethod(self, title)
+	
+end
+
+-- Copy to alias
+newMethods.title = newMethods.setTitle
+
+-- The original method for setting an action's hover color.
+local hoverMethod = actionIndex(nil, "setHoverColor")
+
+-- A modified hover color method; allows the action to be flagged for updating elsewhere.
+---@param custom_g? number | true #
+-- The colors green value, or the flag for updating the color elsewhere.
+---@param custom? true #
+-- The flag for updating the color elsewhere.
+---@return self
+function newMethods:setHoverColor(vec_r, custom_g, b, custom)
+	
+	-- If custom set, allow action to be flagged to be updated elsewhere
+	if (custom or custom_g) == true then
+		
+		-- Get action updates table
+		local act = actionHellper.updates[self] or createActUpdate(self)
+		
+		-- Flag act as updatable
+		act.hoverColor = true
+		
+	end
+	
+	-- Apply and return
+	if type(vec_r) == "Vector3" then
+		return hoverMethod(self, vec_r)
+	else
+		return hoverMethod(self, vec_r, custom_g, b)
+	end
+	
+end
+
+-- Copy to alias
+newMethods.hoverColor = newMethods.setHoverColor
+
+-- The original method for setting an action's toggle color.
+local toggleMethod = actionIndex(nil, "setToggleColor")
+
+-- A modified toggle color method; allows the action to be flagged for updating elsewhere.
+---@param custom_g? number | true #
+-- The colors green value, or the flag for updating the color elsewhere.
+---@param custom? true #
+-- The flag for updating the color elsewhere.
+---@return self
+function newMethods:setToggleColor(vec_r, custom_g, b, custom)
+	
+	-- If custom set, allow action to be flagged to be updated elsewhere
+	if (custom or custom_g) == true then
+		
+		-- Get action updates table
+		local act = actionHellper.updates[self] or createActUpdate(self)
+		
+		-- Flag act as updatable
+		act.toggleColor = true
+		
+	end
+	
+	-- Apply and return
+	if type(vec_r) == "Vector3" then
+		return toggleMethod(self, vec_r)
+	else
+		return toggleMethod(self, vec_r, custom_g, b)
+	end
+	
+end
+
+-- Copy to alias
+newMethods.toggleColor = newMethods.setToggleColor
+
+-- The original method for setting an action's scroll action.
+local scrollMethod = actionIndex(nil, "setOnScroll")
+
+-- A modified scroll method; allows the function's direction to be modified.
+---@param mod? true
+---@return self
+function newMethods:setOnScroll(func, mod)
+	
+	-- Adjust function to allow key modifiers to increase scroll speed
+	if mod then
+		self.scroll = function(dir) func(dir * scrollMod, self) end
+		return self
+	end
+	
+	-- Return action normally if not modified
+	return scrollMethod(self, func)
+	
+end
+
+-- Copy to alias
+newMethods.onScroll = newMethods.setOnScroll
+
+-- The original method for setting an action's item.
+local itemMethod = actionIndex(nil, "setItem")
+
+-- A modified item method; checks and selects the first item that exists.
+---@param ... Minecraft.itemID
+---@return self
+function newMethods:setItem(...)
+	return itemMethod(self, itemCheck(...))
+end
+
+-- Copy to alias
+newMethods.item = newMethods.setItem
+
+-- The original method for setting an action's toggle item.
+local toggleItemMethod = actionIndex(nil, "setToggleItem")
+
+-- A modified toggle item method; checks and selects the first item that exists.
+---@param ... Minecraft.itemID #
+---@return self
+function newMethods:setToggleItem(...)
+	return toggleItemMethod(self, itemCheck(...))
+end
+
+-- Copy to alias
+newMethods.toggleItem = newMethods.setToggleItem
+
+-- The original method for setting an action's hover item.
+local hoverItemMethod = actionIndex(nil, "setHoverItem")
+
+-- A modified hover item method; checks and selects the first item that exists.
+---@param ... Minecraft.itemID #
+---@return self
+function newMethods:setHoverItem(...)
+	return hoverItemMethod(self, itemCheck(...))
+end
+
+-- Copy to alias
+newMethods.hoverItem = newMethods.setHoverItem
 
 -- Functions to help create pages and navigate between them.
 ---@class PageNavigation
@@ -203,14 +286,14 @@ function actionHellper.pageNav:forwardAct(pageTbl, parentTbl)
 	
 	-- Create and return action
 	return parentTbl.page:newAction()
-		:customTitle(function()
+		:title(function()
 			return toJson(
-				{text = pageTbl.name.." Settings", bold = true, color = actionHellper.colors.primary}
+				{text = pageTbl.name.." Settings", bold = true, color = actionHellper.colors.header}
 			)
 		end)
 		:onLeftClick(function() action_wheel:setPage(pageTbl.page) end)
 		:item(type(pageTbl.item) == "table" and table.unpack(pageTbl.item --[[@as table]]) or pageTbl.item)
-		:customHoverColor(actionHellper.colors.hover)
+		:hoverColor(actionHellper.colors.hover)
 	
 end
 
@@ -224,9 +307,9 @@ function actionHellper.pageNav:backAct(pageTbl, parentTbl)
 	
 	-- Create and return action
 	return pageTbl.page:newAction()
-		:customTitle(function()
+		:title(function()
 			return toJson(
-				{text = "Return to "..parentTbl.name.." Settings?", bold = true, color = actionHellper.colors.primary}
+				{text = "Return to "..parentTbl.name.." Settings?", bold = true, color = actionHellper.colors.header}
 			)
 		end)
 		:onLeftClick(function() action_wheel:setPage(parentTbl.page) end)
